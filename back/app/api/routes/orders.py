@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user, require_admin
@@ -16,7 +16,7 @@ from app.models.payment import Payment
 from app.models.product import Product
 from app.models.user import User
 from app.schemas.order import CheckoutRequest, OrderOut, OrderPage, OrderItemOut
-from app.services import inventory
+from app.services import inventory, whatsapp
 from app.services.payments.factory import create_payment_preference
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,7 @@ def _order_out(order: Order) -> OrderOut:
 @router.post("/checkout", response_model=dict, status_code=201)
 def checkout(
     payload: CheckoutRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -178,6 +179,18 @@ def checkout(
 
     if instructions is None and payment_url is None:
         instructions = settings.manual_payment_instructions
+
+    # ─── 5. Avisar a la tienda por WhatsApp (nunca debe romper el checkout) ───
+    if settings.WHATSAPP_STORE_NUMBER:
+        try:
+            units = sum(item.quantity for item in payload.items)
+            contact = f" · Tel. {payload.shipping_phone}" if payload.shipping_phone else ""
+            background_tasks.add_task(
+                whatsapp.notify_store,
+                f"Pedido nuevo #{order.id}: ${int(order.total):,} ({units} unid.){contact}".replace(",", "."),
+            )
+        except Exception:  # pragma: no cover - defensivo
+            logger.exception("No se pudo programar el aviso de pedido nuevo")
 
     return {
         "order_id": order.id,
