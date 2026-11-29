@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import Alpaca from "./Alpaca";
+import WhatsAppButton from "./WhatsAppButton";
 import { useAuth } from "../store/auth";
 import { useCart } from "../store/cart";
 import { useConfig } from "../api/config";
@@ -279,6 +280,8 @@ export default function Layout() {
           </div>
         </div>
       </footer>
+
+      <WhatsAppButton />
     </div>
   );
 }
