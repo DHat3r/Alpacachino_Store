@@ -839,7 +839,7 @@ en línea y se activan con `PAYMENT_PROVIDER=mercadopago` o `webpay`.
 |---|---|---|
 | POST | `/payments/webhook/mercadopago` | Notificación de pago de Mercado Pago |
 | GET, POST | `/payments/webhook/webpay` | Retorno del navegador desde Webpay Plus |
-| GET, POST | `/webhooks/whatsapp`, `/webhooks/instagram` | Verificación y recepción de bots (marcador de posición) |
+| GET, POST | `/webhooks/whatsapp`, `/webhooks/instagram` | WhatsApp: verificación, recepción firmada y respuestas del bot. Instagram: solo verificación (marcador de posición) |
 
 **Mercado Pago.** Si `MP_WEBHOOK_SECRET` está definido, la firma de la cabecera `x-signature`
 (junto con `x-request-id`) debe ser válida; si no, `401`. El evento se registra antes de
@@ -853,8 +853,55 @@ sitio: `…/checkout?status=exito` o `…/checkout?status=error`.
 guarda el `Payment` y encola el correo de confirmación (`send_order_confirmation`). La operación
 es idempotente: un pedido ya pagado no se vuelve a procesar.
 
-Los webhooks de WhatsApp e Instagram solo verifican el token de Meta y acusan recibo; el
-procesamiento de mensajes no está implementado (fuera del alcance actual).
+### Bot de WhatsApp
+
+**Webhook.** La URL a configurar en Meta es `/api/webhooks/whatsapp`. La verificación (`GET`)
+compara `hub.verify_token` con `WHATSAPP_VERIFY_TOKEN`.
+
+**Firma.** Cada `POST` se valida con la cabecera `X-Hub-Signature-256` (HMAC SHA-256 del cuerpo
+con `WHATSAPP_APP_SECRET`). Si no coincide, responde `403`. Si `WHATSAPP_APP_SECRET` no está
+definido, el endpoint rechaza todo (falla cerrado).
+
+**Respuestas.** Responde siempre `200` a los mensajes válidos. Los mensajes duplicados (mismo id)
+se ignoran.
+
+**Comandos.** Los clientes escriben texto libre al número de la tienda:
+
+| Comando | Respuesta |
+|---|---|
+| `catalogo` | Enlace al catálogo del sitio |
+| `buscar <texto>` | Productos que coinciden con el texto |
+| `precio <título>` | Precio de un título |
+| `stock <título>` | Disponibilidad de un título |
+| `pedido <número>` | Estado del pedido; solo responde si el teléfono que escribe coincide con el teléfono de despacho del pedido |
+| `pago` | Explica el flujo de pago; no entrega datos bancarios |
+| `humano` | Marca la conversación como que necesita atención y avisa a la tienda |
+| Cualquier otro texto | Muestra el menú |
+
+**Avisos a la tienda.** El bot avisa por WhatsApp en tres casos:
+
+- Posible venta: cuando alguien pregunta `precio` o `stock` de un título con stock. Como máximo
+  un aviso por cliente y título cada 6 horas.
+- Pedido nuevo.
+- Comando `humano`.
+
+**Variables de entorno nuevas.**
+
+| Variable | Obligatoria | Uso |
+|---|---|---|
+| `WHATSAPP_VERIFY_TOKEN` | Sí | Verificación del webhook (`GET`) |
+| `WHATSAPP_TOKEN` | Sí | Token de acceso de la API de WhatsApp Cloud |
+| `WHATSAPP_PHONE_NUMBER_ID` | Sí | Id del número de teléfono que envía los mensajes |
+| `WHATSAPP_APP_SECRET` | Sí | Valida la firma `X-Hub-Signature-256` de cada `POST` |
+| `WHATSAPP_STORE_NUMBER` | No | Número de la tienda que recibe los avisos (con código de país, sin `+`). Sin él, los avisos se omiten |
+| `WHATSAPP_NOTIFY_TEMPLATE` | No | Plantilla aprobada para los avisos fuera de la ventana de 24 h |
+
+> En Render estas variables se cargan en el panel del servicio. No están en `render.yaml` a
+> propósito, para no bloquear los despliegues.
+
+> Fuera de la ventana de 24 h, Meta exige una plantilla aprobada para los avisos. Sin
+> `WHATSAPP_NOTIFY_TEMPLATE`, el aviso falla sin romper nada y queda registrado en el log del
+> servicio.
 
 ---
 

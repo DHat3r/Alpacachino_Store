@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     WHATSAPP_VERIFY_TOKEN: str = ""
     WHATSAPP_TOKEN: str = ""
     WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_STORE_NUMBER: str = ""
+    WHATSAPP_NOTIFY_TEMPLATE: str = ""
     INSTAGRAM_VERIFY_TOKEN: str = ""
     INSTAGRAM_ACCESS_TOKEN: str = ""
 
