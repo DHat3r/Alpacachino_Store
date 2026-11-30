@@ -2,18 +2,53 @@
 
 Tienda chilena de manga y cómics con un foro donde la comunidad comenta cada tomo.
 El pago activo es **transferencia bancaria manual**: el cliente reserva su pedido, transfiere,
-y el administrador confirma el pago a mano. (Bots de WhatsApp/Instagram y pasarelas en línea
-están fuera del alcance actual; el código de Mercado Pago y Webpay existe pero no es el flujo activo.)
+y el administrador confirma el pago a mano. Incluye un **bot de WhatsApp** que responde precios,
+stock y estado de pedidos, y avisa a la tienda de las posibles ventas (sección 7). Las pasarelas en
+línea están fuera del alcance actual; el código de Mercado Pago y Webpay existe pero no es el flujo activo.
 
 | Capa | Tecnología |
 |---|---|
 | Backend | FastAPI, SQLAlchemy, Alembic, Celery + Redis |
 | Base de datos | PostgreSQL en Supabase (el de Docker solo para pruebas) |
 | Frontend | React 18, TypeScript, Vite, Tailwind v4, TanStack Query, Zustand |
+| Bot | WhatsApp Cloud API (Meta), con comandos fijos |
+| Despliegue | Vercel (tienda), Render (API y Redis, plan gratuito), Supabase (base y Storage) |
 | Correo en desarrollo | Mailhog |
 
 > La referencia detallada de cada endpoint está en [`docs/API.md`](docs/API.md).
 > El sistema visual del frontend está en [`docs/DISENO.md`](docs/DISENO.md).
+
+---
+
+## Demo en producción
+
+| | |
+|---|---|
+| **Tienda** | https://alpacachino-store.vercel.app/ |
+| **API** | https://alpacachino-api.onrender.com (estado: `/api/health`) |
+
+```
+ Navegador ──▶ Vercel (tienda React, estática)
+                  │  VITE_API_URL
+                  ▼
+              Render (API FastAPI + Redis, plan gratuito) ──▶ Supabase (PostgreSQL y Storage)
+                  ▲
+ WhatsApp ──▶ Meta ──┘  POST firmado a /api/webhooks/whatsapp
+```
+
+> **La API corre en el plan gratuito de Render:** se duerme tras unos 15 minutos sin visitas y la
+> primera petición tarda cerca de un minuto en despertarla. La documentación interactiva (`/docs`)
+> está oculta en producción (`DEBUG=false`); la referencia de endpoints está en la sección 6.
+
+Capturas tomadas en producción el 29-11-2026. El catálogo es el real (192 títulos, todavía sin
+portadas: se ve el marcador de la alpaca). En las del panel de administración el nombre de usuario
+se reemplazó por «cliente».
+
+| | |
+|---|---|
+| <img src="docs/img/portada.jpg" alt="Portada de la tienda" width="100%"><br>**Portada** | <img src="docs/img/catalogo.jpg" alt="Catálogo con filtros, orden y búsqueda" width="100%"><br>**Catálogo**: búsqueda, categorías, orden y stock |
+| <img src="docs/img/ficha-producto.jpg" alt="Ficha de producto" width="100%"><br>**Ficha de producto**: precio, stock, despacho y reseñas | <img src="docs/img/admin-resumen.jpg" alt="Panel de administración, pestaña Resumen" width="100%"><br>**Panel admin, Resumen**: métricas y estado del sistema |
+| <img src="docs/img/admin-inventario.jpg" alt="Panel de administración, pestaña Inventario" width="100%"><br>**Panel admin, Inventario**: paginado, con orden por columna y ajuste de stock | <img src="docs/img/catalogo-movil.jpg" alt="Catálogo en celular" width="60%"><br>**En celular** |
 
 ---
 
@@ -53,7 +88,8 @@ Tres reglas sostienen todo el flujo:
    `UPDATE … WHERE quantity >= :qty` atómico. Si dos personas compran el último tomo a la vez,
    una de las dos recibe `409`. Cada cambio de stock deja un registro en `inventory_movements`.
 3. **Las reservas vencen.** Un pedido `PENDING` guarda stock hasta `expires_at`. Si no se paga,
-   una tarea de Celery lo pasa a `EXPIRED` y devuelve el stock.
+   una tarea de Celery lo pasa a `EXPIRED` y devuelve el stock (en la demo gratuita de Render no
+   corre el worker; ver 1.6).
 
 ### 1.2 Estados de un pedido
 
@@ -114,6 +150,11 @@ Celery (worker + beat) corre tres tareas programadas, en zona horaria `America/S
 Además, el correo de confirmación del pedido se envía con `send_order_confirmation`
 (por SMTP; en desarrollo se ve en Mailhog).
 
+> **En la demo de producción no hay worker ni beat:** son servicios de pago en Render y se dejaron
+> fuera de `render.yaml`. Consecuencia: las reservas vencidas **no se liberan solas** (un pedido
+> sin pagar mantiene su stock hasta que se cancela desde «Mis pedidos» o el panel admin) y no
+> llega el resumen diario. Con `docker compose up` en local todo funciona como se describe arriba.
+
 ### 1.7 Privacidad
 
 `DELETE /api/auth/me` **anonimiza** la cuenta en vez de borrarla: se pierden los datos
@@ -133,7 +174,7 @@ Alpacachino_Store/
 │   │   ├── api/deps.py      usuario actual y control de roles
 │   │   ├── models/          tablas SQLAlchemy
 │   │   ├── schemas/         validación de entrada/salida (Pydantic)
-│   │   ├── services/        inventario, pagos, correo, keepalive
+│   │   ├── services/        inventario, pagos, correo, keepalive, bot y cliente de WhatsApp
 │   │   ├── tasks.py         tareas Celery
 │   │   └── worker.py        configuración de Celery y calendario (beat)
 │   ├── alembic/             migraciones
@@ -142,10 +183,11 @@ Alpacachino_Store/
 ├── front/                   Tienda (React + Vite)
 ├── docs/
 │   ├── API.md               referencia de endpoints
-│   └── DISENO.md            sistema visual, modo oscuro, panel de administración
+│   ├── DISENO.md            sistema visual, modo oscuro, panel de administración
+│   └── img/                 capturas de producción del README
 ├── .github/workflows/ci.yml pytest + build/tests del front + imágenes Docker
 ├── docker-compose.yml       db, redis, api, worker, beat, web, mailhog, adminer
-├── render.yaml              despliegue del backend en Render (API, worker, beat, Redis)
+├── render.yaml              despliegue del backend en Render (API y Redis, plan gratuito)
 ├── front/vercel.json        despliegue del frontend en Vercel
 └── .env.example             variables de entorno documentadas
 ```
@@ -228,8 +270,9 @@ títulos mal escritos) están en los diccionarios del principio del script.
 docker compose cp Archivos/catalogo.xlsx api:/tmp/catalogo.xlsx
 docker compose exec -T api python scripts/clean_marketplace.py --file /tmp/catalogo.xlsx --out /tmp/limpio.xlsx
 docker compose exec -T api python scripts/import_catalog.py --file /tmp/limpio.xlsx --dry-run
-``` `check_db.py`
-comprueba la conexión configurada y muestra el latido de stock.
+```
+
+`check_db.py` comprueba la conexión configurada y muestra el latido de stock.
 
 ### Frontend sin Docker
 
@@ -257,7 +300,7 @@ Las variables más importantes. La lista completa, comentada, está en `.env.exa
 | `ENV`, `DEBUG` | `production` activa HSTS; `DEBUG=false` oculta `/docs` |
 | `DATABASE_URL` | Conexión a la base de Supabase (cadena del *Session pooler*, puerto 5432). Si está vacía se usan las `POSTGRES_*` del Docker local |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | API de Supabase: Storage (portadas) y el latido de `/health`. **No** conectan la base de datos |
-| `BACKEND_CORS_ORIGINS`, `PUBLIC_SITE_URL` | Orígenes permitidos y URL pública del sitio |
+| `BACKEND_CORS_ORIGINS`, `PUBLIC_SITE_URL`, `PUBLIC_API_URL` | Orígenes permitidos (lista exacta, sin comodines) y URLs públicas del sitio y de la API. El bot usa `PUBLIC_SITE_URL` en sus enlaces |
 | `PAYMENT_PROVIDER` | `manual` para transferencia (flujo activo). **Ojo:** el valor por defecto y el de `.env.example` es `mercadopago`, hay que cambiarlo |
 | `DB_KEEPALIVE_SECONDS` | Cada cuánto la API consulta la base para mantener viva la sesión de Supabase (300; `0` lo apaga) |
 | `MANUAL_PAYMENT_HOURS` | Plazo de la reserva en transferencia (24) |
@@ -265,6 +308,8 @@ Las variables más importantes. La lista completa, comentada, está en `.env.exa
 | `SHIPPING_COST`, `FREE_SHIPPING_FROM` | Envío fijo y umbral de envío gratis (CLP) |
 | `SELLER_NAME`, `SELLER_EMAIL`, `SELLER_PHONE` | Datos del vendedor mostrados en el sitio |
 | `SMTP_*`, `MAIL_FROM` | Correo saliente (Mailhog en local) |
+| `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` | Bot de WhatsApp: verificación del webhook, envío de mensajes y validación de la firma de Meta. Las cuatro son obligatorias para activarlo |
+| `WHATSAPP_STORE_NUMBER`, `WHATSAPP_NOTIFY_TEMPLATE` | Número de la tienda que recibe los avisos (con código de país, sin `+`) y, opcional, plantilla aprobada para avisar fuera de la ventana de 24 h |
 | `SUPABASE_STORAGE_BUCKET` | Bucket público de portadas (`product-covers`) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Vida de los tokens (30 min / 7 días) |
 
@@ -280,15 +325,242 @@ Las variables más importantes. La lista completa, comentada, está en `.env.exa
 - Row Level Security activada en las 15 tablas de Supabase; la API entra con credenciales de
   servidor y la Data API no expone ninguna tabla.
 - Los webhooks de pago son idempotentes (se registra el evento antes de procesarlo).
+- El webhook de WhatsApp valida la firma `X-Hub-Signature-256` (HMAC SHA-256 con `WHATSAPP_APP_SECRET`)
+  y **falla cerrado**: sin secreto configurado rechaza todo con `403`. Los mensajes repetidos se ignoran.
+- El bot no entrega datos bancarios (`pago` solo explica el flujo) y `pedido` solo responde si el
+  teléfono coincide con el de despacho, con la misma respuesta si el pedido no existe.
+- CORS con lista exacta de orígenes (sin comodines).
 
 ---
 
-## 6. Dónde seguir
+## 6. Endpoints de la API
+
+Todos cuelgan de `/api`. La referencia con campos y ejemplos está en [`docs/API.md`](docs/API.md).
+**Acceso:** *Público* no pide sesión; *Sesión* pide iniciar sesión; *Admin* y *Moderación* piden además ese rol.
+
+<details>
+<summary>Ver los 62 endpoints</summary>
+
+#### Administración
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/admin/dashboard` | Admin |
+| GET | `/api/admin/integrations` | Admin |
+| DELETE | `/api/admin/integrations/{platform}` | Admin |
+| PUT | `/api/admin/integrations/{platform}` | Admin |
+| GET | `/api/admin/inventory` | Admin |
+| GET | `/api/admin/inventory/low-stock` | Admin |
+| GET | `/api/admin/inventory/movements/{product_id}` | Admin |
+| PATCH | `/api/admin/inventory/{product_id}` | Admin |
+| GET | `/api/admin/users` | Admin |
+| PATCH | `/api/admin/users/{user_id}/role` | Admin |
+| PATCH | `/api/admin/users/{user_id}/toggle-active` | Admin |
+
+#### Autenticación
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| POST | `/api/auth/change-password` | Sesión |
+| POST | `/api/auth/login` | Público (formulario) |
+| DELETE | `/api/auth/me` | Sesión |
+| GET | `/api/auth/me` | Sesión |
+| PATCH | `/api/auth/me` | Sesión |
+| POST | `/api/auth/refresh` | Público |
+| POST | `/api/auth/register` | Público |
+
+#### Catálogo
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/products` | Público |
+| GET | `/api/products/admin` | Admin |
+| POST | `/api/products/admin` | Admin |
+| POST | `/api/products/admin/categories` | Admin |
+| DELETE | `/api/products/admin/categories/{category_id}` | Admin |
+| PATCH | `/api/products/admin/categories/{category_id}` | Admin |
+| DELETE | `/api/products/admin/{product_id}` | Admin |
+| PATCH | `/api/products/admin/{product_id}` | Admin |
+| POST | `/api/products/admin/{product_id}/cover` | Admin |
+| GET | `/api/products/categories` | Público |
+| GET | `/api/products/{sku_or_id}` | Público |
+
+#### Configuración pública
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/config` | Público |
+
+#### Foro
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| PATCH | `/api/forum/admin/comments/{comment_id}/hide` | Moderación |
+| PATCH | `/api/forum/admin/posts/{post_id}/hide` | Moderación |
+| PATCH | `/api/forum/admin/posts/{post_id}/lock` | Moderación |
+| PATCH | `/api/forum/admin/posts/{post_id}/pin` | Moderación |
+| GET | `/api/forum/admin/reports` | Moderación |
+| PATCH | `/api/forum/admin/reports/{report_id}/resolve` | Moderación |
+| DELETE | `/api/forum/comments/{comment_id}` | Sesión |
+| PATCH | `/api/forum/comments/{comment_id}` | Sesión |
+| POST | `/api/forum/comments/{comment_id}/report` | Sesión |
+| GET | `/api/forum/posts` | Público |
+| POST | `/api/forum/posts` | Sesión |
+| DELETE | `/api/forum/posts/{post_id}` | Sesión |
+| GET | `/api/forum/posts/{post_id}` | Sesión |
+| PATCH | `/api/forum/posts/{post_id}` | Sesión |
+| GET | `/api/forum/posts/{post_id}/comments` | Sesión |
+| POST | `/api/forum/posts/{post_id}/comments` | Sesión |
+| POST | `/api/forum/posts/{post_id}/report` | Sesión |
+
+#### Salud
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/health` | Público |
+| GET | `/api/ready` | Público |
+
+#### Pedidos
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/orders` | Sesión |
+| GET | `/api/orders/admin/all` | Admin |
+| PATCH | `/api/orders/admin/{order_id}/status` | Admin |
+| POST | `/api/orders/checkout` | Sesión |
+| GET | `/api/orders/{order_id}` | Sesión |
+| POST | `/api/orders/{order_id}/cancel` | Sesión |
+
+#### Pagos (pasarelas)
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| POST | `/api/payments/webhook/mercadopago` | Público |
+| GET | `/api/payments/webhook/webpay` | Público |
+| POST | `/api/payments/webhook/webpay` | Público |
+
+#### Webhooks (bots)
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | `/api/webhooks/instagram` | Público |
+| POST | `/api/webhooks/instagram` | Público |
+| GET | `/api/webhooks/whatsapp` | Público |
+| POST | `/api/webhooks/whatsapp` | Público (el POST exige firma de Meta) |
+
+Total: 62 endpoints
+
+</details>
+
+---
+
+## 7. Bot de WhatsApp
+
+Un cliente escribe al número de la tienda y el bot responde precios, stock y estado de pedidos.
+No usa IA: entiende **comandos fijos** y, si no reconoce el texto, muestra el menú. Además avisa a
+la tienda por WhatsApp cuando hay una posible venta.
+
+```
+ Cliente ──▶ WhatsApp ──▶ Meta ──▶ POST /api/webhooks/whatsapp (firmado)
+                                      · valida la firma, descarta duplicados
+                                      · guarda la conversación y los mensajes
+                                      · arma la respuesta ──▶ API de Meta ──▶ Cliente
+                                      · si corresponde, avisa a la tienda ──▶ WhatsApp de la tienda
+```
+
+### Comandos
+
+| Comando | Qué responde |
+|---|---|
+| `catalogo` | Enlace al catálogo del sitio |
+| `buscar <texto>` | Hasta 5 títulos que coinciden, con precio y stock |
+| `precio <título>` | Precio y disponibilidad de un título |
+| `stock <título>` | Disponibilidad y precio de un título |
+| `pedido <número>` | Estado del pedido, **solo** si el teléfono que escribe coincide con el de despacho |
+| `pago` | Explica cómo pagar por transferencia; no entrega datos bancarios |
+| `humano` | Marca la conversación como «necesita atención» y avisa a la tienda |
+| cualquier otro texto | Muestra el menú |
+
+Ejemplo de conversación (las respuestas son las reales del bot, generadas en una base de pruebas;
+no es una captura de WhatsApp):
+
+```
+Cliente > hola
+Bot     > Hola, soy el asistente de AlpacachinoStore. Puedes escribirme:
+          • catalogo: ver el catálogo
+          • buscar <texto>: buscar un título o autor
+          • precio <título>: precio de un título
+          • stock <título>: disponibilidad de un título
+          • pedido <número>: estado de tu pedido
+          • pago: cómo pagar
+          • humano: hablar con una persona
+          Compra en https://alpacachino-store.vercel.app/catalogo
+
+Cliente > precio naruto tomo 1
+Bot     > Naruto — Tomo 1: $5.000. Disponible (3 unid.).
+
+Cliente > stock naruto tomo 2
+Bot     > Naruto — Tomo 2: Agotado. Precio $5.500.
+
+Cliente > buscar black hammer
+Bot     > Encontré esto:
+          • Black Hammer — Tomos 1, 2: $40.000 · Disponible (1 unid.)
+
+Cliente > pedido 1
+Bot     > Pedido #1: Esperando pago. Total $8.500.
+
+Cliente > humano
+Bot     > Listo, avisé a la tienda. Te escribirá una persona pronto.
+```
+
+### Avisos a la tienda
+
+El bot escribe al número definido en `WHATSAPP_STORE_NUMBER` en tres casos:
+
+| Motivo | Cuándo | Ejemplo |
+|---|---|---|
+| **Posible venta** | El cliente pregunta `precio` o `stock` de un título **con stock** | `Posible venta: +56912345678 preguntó por Naruto — Tomo 1 ($5.000, 3 en stock)` |
+| **Pedido nuevo** | Se crea un pedido en la tienda (en segundo plano; un fallo no afecta el checkout) | `Pedido nuevo #4: $8.500 (1 unid.) · Tel. +56911111111` |
+| **Pide atención** | El cliente escribe `humano` | `Atención: +56912345678 pide hablar con una persona. Último mensaje: humano` |
+
+Para no llenar el teléfono, la posible venta se avisa **una vez por cliente y título cada 6 horas**,
+y solo si el título tiene stock.
+
+### Cómo activarlo
+
+1. Crear una app de WhatsApp Business en Meta y obtener el token, el id del número y la clave secreta de la app.
+2. Cargar en Render `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
+   `WHATSAPP_APP_SECRET` y `WHATSAPP_STORE_NUMBER`. No están en `render.yaml` a propósito, para no
+   bloquear los despliegues ni versionar secretos.
+3. En Meta, configurar el webhook con la URL `https://alpacachino-api.onrender.com/api/webhooks/whatsapp`
+   y el mismo token de verificación, y suscribirlo al campo `messages`.
+4. Opcional: aprobar una plantilla y poner su nombre en `WHATSAPP_NOTIFY_TEMPLATE`.
+
+### Estado y límites
+
+- **El código está desplegado pero inactivo** hasta cargar las variables: sin ellas el webhook
+  responde `403` a todo y el checkout no avisa. **No se ha probado contra Meta real**; está cubierto
+  con 42 pruebas automáticas con payloads simulados (firma válida e inválida, duplicados, cada comando
+  y los avisos).
+- Meta solo permite texto libre dentro de las 24 h posteriores al último mensaje del destinatario.
+  Fuera de esa ventana el aviso a la tienda necesita una plantilla aprobada; sin ella no se entrega, no
+  rompe nada y queda en el log del servicio.
+- Si el aviso no llega, solo `humano` deja marcada la conversación en la base como «necesita atención».
+- Como la API gratuita se duerme, un cliente que escribe con el servidor dormido espera cerca de un minuto.
+- Instagram solo tiene la verificación del webhook; no responde mensajes.
+
+---
+
+## 8. Dónde seguir
 
 Ya están hechas las pestañas del panel admin para productos, categorías y moderación, la subida
-de portadas a Supabase Storage y el orden por columna del inventario.
+de portadas a Supabase Storage, el orden por columna del inventario, el despliegue en Vercel y
+Render y el bot de WhatsApp (código y pruebas).
 
 Pendiente:
 
-- Recuperación de contraseña (requiere un endpoint nuevo).
-- El despliegue (`render.yaml`, `front/vercel.json`; notas locales en `DEPLOY.md`).
+- Recuperación de contraseña (requiere un endpoint nuevo y un proveedor de correo SMTP).
+- Activar el bot con una cuenta real de Meta y probarlo de punta a punta.
+- Subir las portadas de los productos (hoy se ve el marcador de la alpaca).
+- Worker y beat en producción (hoy las reservas vencidas no se liberan solas) y un dominio propio.
+- Que el login acepte también el nombre de usuario (hoy solo el correo).
