@@ -243,7 +243,9 @@ npm run schema     # regenera src/api/schema.d.ts desde back/openapi.json
 ```
 
 En producción el front usa `VITE_API_URL` para apuntar a la API; `VITE_PROXY_TARGET` cambia el
-destino del proxy en desarrollo.
+destino del proxy en desarrollo. `VITE_WHATSAPP_NUMBER` (número con código de país, por ejemplo
+`56912345678`) activa el botón flotante de WhatsApp; sin ella el botón no se muestra. Se define en
+Vercel, no en el código.
 
 ---
 

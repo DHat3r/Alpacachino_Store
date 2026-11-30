@@ -1,16 +1,21 @@
 /**
- * Botón flotante de WhatsApp: lleva directo al bot de atención
- * (línea +56 9 3060 1055, asistente con IA de AlpacachinoStore).
+ * Botón flotante de WhatsApp: abre el chat con la línea de la tienda.
+ *
+ * El número se configura con `VITE_WHATSAPP_NUMBER` (ver `src/lib/whatsapp.ts`).
+ * No se muestra si falta el número ni dentro del panel de administración.
  */
 
-const WHATSAPP_URL =
-  "https://wa.me/56930601055?text=" +
-  encodeURIComponent("Hola 👋 vengo desde la tienda web");
+import { useLocation } from "react-router-dom";
+
+import { urlBotonWhatsApp } from "../lib/whatsapp";
 
 export default function WhatsAppButton() {
+  const { pathname } = useLocation();
+  if (!urlBotonWhatsApp || pathname.startsWith("/admin")) return null;
+
   return (
     <a
-      href={WHATSAPP_URL}
+      href={urlBotonWhatsApp}
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Escríbenos por WhatsApp"
