@@ -37,6 +37,8 @@ app = FastAPI(
     version="0.1.0",
     description="API del PMV de AlpacachinoStore (e-commerce + foro comunitario).",
     docs_url="/docs" if settings.DEBUG else None,
+    # Sin esto, /openapi.json publicaba el mapa completo de la API en producción.
+    openapi_url="/openapi.json" if settings.DEBUG else None,
     redoc_url=None,
     lifespan=lifespan,
 )

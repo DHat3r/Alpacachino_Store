@@ -210,3 +210,55 @@ def test_tarea_expira_reservas(
     inv = db.get(Inventory, product.id)
     assert inv.quantity == 3
     assert inv.reserved == 0
+
+
+# ─── Límites contra el acaparamiento de stock ───
+
+
+def test_checkout_rechaza_mas_de_10_unidades_por_linea(
+    client: TestClient, auth_headers, product_factory, db: Session
+):
+    product = product_factory(stock=500)
+    res = _checkout(client, auth_headers, product, qty=11)
+    assert res.status_code == 422
+    assert db.get(Inventory, product.id).reserved == 0
+
+
+def test_checkout_rechaza_mas_de_20_lineas(client: TestClient, auth_headers, product_factory):
+    product = product_factory(stock=500)
+    res = client.post(
+        "/api/orders/checkout",
+        headers=auth_headers,
+        json={
+            "items": [{"product_id": str(product.id), "quantity": 1}] * 21,
+            "shipping_address": "Av. Siempre Viva 742, Santiago",
+        },
+    )
+    assert res.status_code == 422
+
+
+def test_checkout_limita_pedidos_pendientes_por_usuario(
+    client: TestClient, auth_headers, product_factory, db: Session
+):
+    product = product_factory(stock=50)
+    for _ in range(3):
+        assert _checkout(client, auth_headers, product).status_code == 201
+
+    res = _checkout(client, auth_headers, product)
+    assert res.status_code == 429
+    # El cuarto pedido no reservó nada.
+    assert db.get(Inventory, product.id).reserved == 3
+
+
+def test_pedido_pagado_o_expirado_no_cuenta_como_pendiente(
+    client: TestClient, auth_headers, product_factory, db: Session
+):
+    product = product_factory(stock=50)
+    for _ in range(3):
+        _checkout(client, auth_headers, product)
+    order_1, order_2 = db.get(Order, 1), db.get(Order, 2)
+    order_1.status = OrderStatus.PAID
+    order_2.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+
+    assert _checkout(client, auth_headers, product).status_code == 201

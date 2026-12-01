@@ -2,6 +2,8 @@
 
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
+
 
 def test_health_ok(client: TestClient):
     res = client.get("/api/health")
@@ -33,8 +35,11 @@ def test_security_headers(client: TestClient):
     assert res.headers["Referrer-Policy"] == "no-referrer"
 
 
-def test_openapi_disponible_en_dev(client: TestClient):
+def test_openapi_solo_disponible_con_debug(client: TestClient):
     res = client.get("/openapi.json")
+    if not settings.DEBUG:  # producción y CI (DEBUG=false): el esquema no es público
+        assert res.status_code == 404
+        return
     assert res.status_code == 200
     paths = res.json()["paths"]
     assert "/api/auth/login" in paths
