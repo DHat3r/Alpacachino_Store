@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Request, Depends, HTTPException, Header
 from fastapi.responses import RedirectResponse
@@ -20,6 +21,26 @@ from app.tasks import send_order_confirmation
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/payments", tags=["payments"])
+
+
+def _require_provider(name: str) -> None:
+    """Un webhook solo existe si ese proveedor es el que está activo.
+
+    Con ``PAYMENT_PROVIDER=manual`` (la demo) los webhooks de pago quedan
+    apagados: responden 404 como si la ruta no existiera.
+    """
+    if settings.PAYMENT_PROVIDER.lower() != name:
+        raise HTTPException(404, "No encontrado")
+
+
+def _amount_matches(charged, expected) -> bool:
+    """Compara el monto cobrado por la pasarela con el total del pedido."""
+    if charged is None:
+        return False
+    try:
+        return Decimal(str(charged)) == Decimal(str(expected))
+    except InvalidOperation:
+        return False
 
 
 def _confirm_order(
@@ -67,8 +88,20 @@ async def mercadopago_webhook(
     x_request_id: str | None = Header(None, alias="x-request-id"),
     db: Session = Depends(get_db),
 ):
-    body = await request.body()
-    data = json.loads(body or b"{}")
+    _require_provider("mercadopago")
+
+    # Falla cerrado: sin secreto configurado nadie puede probar su firma, así
+    # que se rechaza todo en vez de aceptar webhooks sin verificar.
+    if not settings.MP_WEBHOOK_SECRET:
+        logger.error("Webhook de MercadoPago recibido sin MP_WEBHOOK_SECRET configurado")
+        raise HTTPException(503, "Webhook no disponible")
+
+    try:
+        data = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(400, "Cuerpo inválido")
+    if not isinstance(data, dict):
+        raise HTTPException(400, "Cuerpo inválido")
 
     payment_id = data.get("data", {}).get("id", data.get("id"))
     payment_id = payment_id or request.query_params.get("data.id")
@@ -76,15 +109,14 @@ async def mercadopago_webhook(
         return {"status": "no-payment-id"}
 
     # Verificación de firma según MercadoPago (1.5/A5).
-    if settings.MP_WEBHOOK_SECRET:
-        if not x_signature:
-            raise HTTPException(401, "Falta la cabecera x-signature")
-        if not mercadopago.verify_webhook_signature(
-            data_id=str(payment_id),
-            request_id=x_request_id,
-            signature=x_signature,
-        ):
-            raise HTTPException(401, "Firma inválida")
+    if not x_signature:
+        raise HTTPException(401, "Falta la cabecera x-signature")
+    if not mercadopago.verify_webhook_signature(
+        data_id=str(payment_id),
+        request_id=x_request_id,
+        signature=x_signature,
+    ):
+        raise HTTPException(401, "Firma inválida")
 
     # Idempotencia: registra el evento antes de procesar.
     event = PaymentEvent(
@@ -101,16 +133,33 @@ async def mercadopago_webhook(
 
     try:
         payment_info = mercadopago.get_payment(str(payment_id))
-    except Exception as e:
-        return {"status": "error-consultando-pasarela", "error": str(e)}
+    except Exception:
+        logger.exception("MercadoPago get_payment falló para %s", payment_id)
+        # Se borra el evento para que el reintento de MercadoPago no quede
+        # marcado como "duplicado" sin haberse procesado nunca.
+        db.delete(event)
+        db.commit()
+        return {"status": "error-consultando-pasarela"}
 
     if payment_info.get("status") != "approved":
         return {"status": "no-aprobado", "payment_status": payment_info.get("status")}
 
-    order_id = int(payment_info.get("external_reference", 0))
+    try:
+        order_id = int(payment_info.get("external_reference", 0))
+    except (TypeError, ValueError):
+        return {"status": "ignorado"}
     order = db.get(Order, order_id)
     if not order or order.status == OrderStatus.PAID:
         return {"status": "ignorado"}
+
+    # Nunca se confía en que el pedido quedó pagado "porque la pasarela dijo
+    # aprobado": el monto cobrado debe ser el que el servidor calculó.
+    if not _amount_matches(payment_info.get("transaction_amount"), order.total):
+        logger.error(
+            "Monto de MercadoPago no coincide con el pedido %s (cobrado=%s, esperado=%s)",
+            order.id, payment_info.get("transaction_amount"), order.total,
+        )
+        return {"status": "monto-no-coincide"}
 
     _confirm_order(
         db,
@@ -142,6 +191,7 @@ async def _handle_webpay(request: Request, db: Session):
     token = data.get("token_ws") or params.get("token_ws")
     aborted = data.get("TBK_TOKEN") or params.get("TBK_TOKEN")
     site = settings.PUBLIC_SITE_URL
+    _require_provider("webpay")
 
     if aborted and not token:
         return RedirectResponse(f"{site}/checkout?status=error", status_code=303)
@@ -171,6 +221,13 @@ async def _handle_webpay(request: Request, db: Session):
     order_id = int(str(result.get("buy_order", "ORD-0")).replace("ORD-", ""))
     order = db.get(Order, order_id)
     if not order:
+        return RedirectResponse(f"{site}/checkout?status=error", status_code=303)
+
+    if not _amount_matches(result.get("amount"), order.total):
+        logger.error(
+            "Monto de Webpay no coincide con el pedido %s (cobrado=%s, esperado=%s)",
+            order.id, result.get("amount"), order.total,
+        )
         return RedirectResponse(f"{site}/checkout?status=error", status_code=303)
 
     _confirm_order(
