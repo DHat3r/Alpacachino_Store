@@ -5,11 +5,13 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.db.session import get_db
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.payment import Payment
@@ -22,6 +24,9 @@ from app.services.payments.factory import create_payment_preference
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+# Pedidos sin pagar que un mismo usuario puede tener a la vez.
+MAX_PENDING_ORDERS = 3
 
 # Transiciones de estado permitidas (1.1). Cualquier otra devuelve 409.
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
@@ -76,7 +81,9 @@ def _order_out(order: Order) -> OrderOut:
 
 
 @router.post("/checkout", response_model=dict, status_code=201)
+@limiter.limit("10/minute")
 def checkout(
+    request: Request,
     payload: CheckoutRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -84,6 +91,25 @@ def checkout(
 ):
     if not payload.items:
         raise HTTPException(422, "El carrito está vacío")
+
+    # Cada pedido pendiente retiene stock; limitarlos evita que una cuenta
+    # (aunque sea legítima) acapare el catálogo mientras no paga.
+    now = datetime.now(timezone.utc)
+    pending = (
+        db.query(Order)
+        .filter(
+            Order.user_id == user.id,
+            Order.status == OrderStatus.PENDING,
+            or_(Order.expires_at.is_(None), Order.expires_at > now),
+        )
+        .count()
+    )
+    if pending >= MAX_PENDING_ORDERS:
+        raise HTTPException(
+            429,
+            f"Tienes {pending} pedidos pendientes de pago. "
+            "Págalos o cancélalos antes de crear otro.",
+        )
 
     # ─── 1. Validate products and reserve stock atomically ───
     products: dict[uuid.UUID, Product] = {}

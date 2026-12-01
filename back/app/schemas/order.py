@@ -9,11 +9,13 @@ from app.models.order import OrderStatus
 
 class CheckoutItem(BaseModel):
     product_id: str  # UUID as string
-    quantity: int = Field(ge=1)
+    # Tope por línea y por pedido: sin él, una sola petición podía reservar
+    # todo el stock (la reserva dura hasta 24 h con pago manual).
+    quantity: int = Field(ge=1, le=10)
 
 
 class CheckoutRequest(BaseModel):
-    items: list[CheckoutItem] = Field(min_length=1)
+    items: list[CheckoutItem] = Field(min_length=1, max_length=20)
     shipping_address: str = Field(min_length=10, max_length=400)
     shipping_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
     shipping_phone: Optional[str] = Field(default=None, min_length=6, max_length=30)
