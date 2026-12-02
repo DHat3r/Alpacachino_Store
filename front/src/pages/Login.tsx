@@ -84,6 +84,11 @@ export default function Login() {
             onChange={(e) => setPassword(e.target.value)}
             className="campo"
           />
+          <p className="mt-1 text-right text-sm">
+            <Link to="/olvide-contrasena" className="enlace">
+              ¿Olvidaste tu contraseña?
+            </Link>
+          </p>
         </div>
 
         <button type="submit" disabled={loading} className="btn btn-primario w-full">

@@ -1,5 +1,6 @@
 """Security utilities: password hashing and JWT tokens."""
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from jose import jwt, JWTError
 import bcrypt
@@ -54,3 +55,31 @@ def create_access_token(user_id: int, role: str) -> str:
 
 def create_refresh_token(user_id: int, role: str) -> str:
     return create_token(str(user_id), role, "refresh")
+
+
+RESET_TOKEN_MINUTES = 30
+
+
+def _password_fingerprint(hashed_password: str) -> str:
+    """Huella corta del hash actual: cambia en cuanto se cambia la contraseña."""
+    return hashlib.sha256(hashed_password.encode()).hexdigest()[:16]
+
+
+def create_reset_token(user_id: int, hashed_password: str) -> str:
+    """Token de recuperación: dura poco y solo sirve mientras la contraseña no cambie."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "type": "reset",
+        "fp": _password_fingerprint(hashed_password),
+        "exp": now + timedelta(minutes=RESET_TOKEN_MINUTES),
+        "iat": now,
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=ALGORITHM)
+
+
+def reset_token_matches(payload: dict, hashed_password: str) -> bool:
+    """True si el token de recuperación sigue vigente para esa contraseña (un solo uso)."""
+    return payload.get("type") == "reset" and payload.get("fp") == _password_fingerprint(
+        hashed_password
+    )
