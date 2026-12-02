@@ -30,6 +30,13 @@ def create_preference(order) -> dict:
         "statement_descriptor": "ALPACACHINO",
     }
 
+    # El webhook compara lo cobrado con ``order.total`` (productos + envío), así que
+    # el envío debe viajar en la preferencia. Con ``mode: not_specified`` Mercado Pago
+    # lo muestra como una línea aparte, sin elegir método de envío.
+    shipping = float(order.shipping or 0)
+    if shipping > 0:
+        preference["shipments"] = {"cost": shipping, "mode": "not_specified"}
+
     result = sdk.preference().create(preference)
     if result["status"] not in (200, 201):
         raise RuntimeError(f"MercadoPago error: {result}")
