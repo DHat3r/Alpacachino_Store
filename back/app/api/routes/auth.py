@@ -3,7 +3,7 @@
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -13,16 +13,21 @@ from app.core.rate_limit import limiter
 from app.core.security import (
     create_access_token,
     create_refresh_token,
+    create_reset_token,
     decode_token,
     hash_password,
+    reset_token_matches,
     verify_password,
 )
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services.email import send_email
 from app.schemas.user import (
+    ForgotPassword,
     PasswordChange,
     ProfileUpdate,
     RefreshRequest,
+    ResetPassword,
     TokenPair,
     UserCreate,
     UserOut,
@@ -153,6 +158,54 @@ def change_password(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "La nueva contraseña debe ser distinta"
         )
+
+    user.hashed_password = hash_password(payload.new_password)
+    db.commit()
+
+
+@router.post("/forgot-password", status_code=204)
+@limiter.limit("3/minute")
+def forgot_password(
+    request: Request,
+    payload: ForgotPassword,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Envía un enlace para restablecer la contraseña.
+
+    Responde 204 siempre, exista o no la cuenta: así nadie puede averiguar
+    qué correos están registrados.
+    """
+    user = db.query(User).filter(User.email == payload.email.lower()).first()
+    if user and user.is_active:
+        token = create_reset_token(user.id, user.hashed_password)
+        enlace = f"{settings.PUBLIC_SITE_URL}/restablecer?token={token}"
+        background.add_task(
+            send_email,
+            user.email,
+            "Restablece tu contraseña — AlpacachinoStore",
+            "Recibimos una solicitud para restablecer tu contraseña.\n\n"
+            f"Entra aquí (el enlace dura 30 minutos y sirve una sola vez):\n{enlace}\n\n"
+            "Si no fuiste tú, ignora este correo: tu contraseña no cambia.",
+        )
+
+
+@router.post("/reset-password", status_code=204)
+@limiter.limit("10/minute")
+def reset_password(
+    request: Request, payload: ResetPassword, db: Session = Depends(get_db)
+):
+    """Cambia la contraseña con el token recibido por correo."""
+    invalido = HTTPException(
+        status.HTTP_400_BAD_REQUEST, "El enlace no es válido o ya venció"
+    )
+    try:
+        data = decode_token(payload.token)
+        user = db.get(User, int(data["sub"]))
+    except (ValueError, KeyError):
+        raise invalido
+    if not user or not user.is_active or not reset_token_matches(data, user.hashed_password):
+        raise invalido
 
     user.hashed_password = hash_password(payload.new_password)
     db.commit()

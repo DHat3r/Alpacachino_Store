@@ -12,6 +12,8 @@ import Cart from "./pages/Cart";
 import Checkout from "./pages/Checkout";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Forum from "./pages/Forum";
 import PostDetail from "./pages/PostDetail";
 import MyOrders from "./pages/MyOrders";
@@ -55,6 +57,8 @@ export default function App() {
             <Route path="/checkout" element={<Checkout />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
+            <Route path="/olvide-contrasena" element={<ForgotPassword />} />
+            <Route path="/restablecer" element={<ResetPassword />} />
             <Route path="/foro" element={<Forum />} />
             <Route path="/foro/:id" element={<PostDetail />} />
             <Route path="/terminos" element={<Legal />} />
