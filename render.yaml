@@ -57,6 +57,9 @@ services:
       # Pago: transferencia manual. Sin esta variable el valor por defecto es mercadopago.
       - key: PAYMENT_PROVIDER
         value: manual
+      # Poner en "true" solo cuando haya proveedor SMTP real (ver app/core/config.py).
+      - key: REQUIRE_VERIFIED_EMAIL
+        value: "false"
       - key: BANK_NAME
         sync: false
       - key: BANK_ACCOUNT_TYPE

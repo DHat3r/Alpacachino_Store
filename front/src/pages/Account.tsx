@@ -15,7 +15,7 @@ function detalle(err: unknown, porDefecto: string): string {
 }
 
 export default function Account() {
-  const { user, setUser, logout } = useAuth();
+  const { user, setUser, setTokens, logout } = useAuth();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState(user?.username ?? "");
@@ -36,16 +36,25 @@ export default function Account() {
 
   const clave = useMutation({
     mutationFn: async () => {
-      await api.post("/auth/change-password", {
+      const res = await api.post("/auth/change-password", {
         current_password: actual,
         new_password: nueva,
       });
+      // El cambio de clave revoca las sesiones: hay que guardar los tokens nuevos.
+      setTokens(res.data.access_token, res.data.refresh_token);
     },
     onSuccess: () => {
       setActual("");
       setNueva("");
       setMensaje("Contraseña actualizada.");
     },
+  });
+
+  const reenviar = useMutation({
+    mutationFn: async () => {
+      await api.post("/auth/resend-verification");
+    },
+    onSuccess: () => setMensaje("Te enviamos el enlace de verificación. Revisa tu correo."),
   });
 
   const eliminar = useMutation({
@@ -69,6 +78,25 @@ export default function Account() {
       {mensaje && (
         <div className="mt-6">
           <Aviso tono="ok">{mensaje}</Aviso>
+        </div>
+      )}
+
+      {user && !user.is_verified && (
+        <div className="panel mt-6 p-6">
+          <p className="text-sm text-tinta-suave">Tu correo todavía no está verificado.</p>
+          <button
+            type="button"
+            onClick={() => reenviar.mutate()}
+            disabled={reenviar.isPending}
+            className="btn btn-primario mt-3"
+          >
+            {reenviar.isPending ? "Enviando…" : "Enviar enlace de verificación"}
+          </button>
+          {reenviar.isError && (
+            <p className="mt-3 text-sm text-alerta">
+              {detalle(reenviar.error, "No pudimos enviar el enlace.")}
+            </p>
+          )}
         </div>
       )}
 

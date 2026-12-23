@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_STARTTLS: bool = False
     MAIL_FROM: str = "ventas@alpacachino.com"
+    # Exigir correo verificado para comprar. Activar solo con un proveedor SMTP real:
+    # sin él nadie recibe el enlace y nadie puede comprar.
+    REQUIRE_VERIFIED_EMAIL: bool = False
 
     # ── Negocio ──────────────────────────────────────────────
     STOCK_RESERVATION_MINUTES: int = 15

@@ -14,10 +14,13 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     create_reset_token,
+    create_verify_token,
     decode_token,
     hash_password,
     reset_token_matches,
+    session_is_current,
     verify_password,
+    verify_token_matches,
 )
 from app.db.session import get_db
 from app.models.user import User, UserRole
@@ -31,14 +34,43 @@ from app.schemas.user import (
     TokenPair,
     UserCreate,
     UserOut,
+    VerifyEmail,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _token_pair(user: User) -> TokenPair:
+    return TokenPair(
+        access_token=create_access_token(user.id, user.role.value, user.token_version),
+        refresh_token=create_refresh_token(user.id, user.role.value, user.token_version),
+    )
+
+
+def _revoke_sessions(user: User) -> None:
+    """Invalida todos los tokens ya emitidos. Falta el commit de quien llama."""
+    user.token_version = User.token_version + 1
+
+
+def _send_verification(background: BackgroundTasks, user: User) -> None:
+    enlace = f"{settings.PUBLIC_SITE_URL}/verificar?token={create_verify_token(user.id, user.email)}"
+    background.add_task(
+        send_email,
+        user.email,
+        "Confirma tu correo — AlpacachinoStore",
+        f"Confirma tu correo con este enlace (dura 24 horas):\n{enlace}\n\n"
+        "Si no creaste una cuenta, ignora este mensaje.",
+    )
+
+
 @router.post("/register", response_model=UserOut, status_code=201)
 @limiter.limit("5/minute")
-def register(request: Request, payload: UserCreate, db: Session = Depends(get_db)):
+def register(
+    request: Request,
+    payload: UserCreate,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     # Check if email exists
     if db.query(User).filter(User.email == payload.email.lower()).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "El correo ya está registrado")
@@ -58,6 +90,7 @@ def register(request: Request, payload: UserCreate, db: Session = Depends(get_db
     db.add(user)
     db.commit()
     db.refresh(user)
+    _send_verification(background, user)
     return user
 
 
@@ -85,10 +118,7 @@ def login(
     user.last_login = datetime.now(timezone.utc)
     db.commit()
 
-    return TokenPair(
-        access_token=create_access_token(user.id, user.role.value),
-        refresh_token=create_refresh_token(user.id, user.role.value),
-    )
+    return _token_pair(user)
 
 
 @router.post("/refresh", response_model=TokenPair)
@@ -113,11 +143,55 @@ def refresh(
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuario inactivo")
+    if not session_is_current(payload, user.token_version):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token de refresco inválido")
 
-    return TokenPair(
-        access_token=create_access_token(user.id, user.role.value),
-        refresh_token=create_refresh_token(user.id, user.role.value),
-    )
+    return _token_pair(user)
+
+
+@router.post("/logout", status_code=204)
+def logout(body: RefreshRequest, db: Session = Depends(get_db)):
+    """Cierra la sesión en todos los dispositivos.
+
+    Recibe el refresh token para funcionar aunque el de acceso ya haya vencido.
+    Responde 204 aunque el token no sirva: no hay nada que cerrar.
+    """
+    try:
+        payload = decode_token(body.refresh_token)
+        user = db.get(User, int(payload["sub"]))
+    except (ValueError, KeyError):
+        return
+    if user and payload.get("type") == "refresh" and session_is_current(payload, user.token_version):
+        _revoke_sessions(user)
+        db.commit()
+
+
+@router.post("/verify-email", status_code=204)
+@limiter.limit("10/minute")
+def verify_email(request: Request, payload: VerifyEmail, db: Session = Depends(get_db)):
+    """Confirma el correo con el token del enlace."""
+    invalido = HTTPException(status.HTTP_400_BAD_REQUEST, "El enlace no es válido o ya venció")
+    try:
+        data = decode_token(payload.token)
+        user = db.get(User, int(data["sub"]))
+    except (ValueError, KeyError):
+        raise invalido
+    if not user or not user.is_active or not verify_token_matches(data, user.email):
+        raise invalido
+
+    user.is_verified = True
+    db.commit()
+
+
+@router.post("/resend-verification", status_code=204)
+@limiter.limit("3/minute")
+def resend_verification(
+    request: Request,
+    background: BackgroundTasks,
+    user: User = Depends(get_current_user),
+):
+    if not user.is_verified:
+        _send_verification(background, user)
 
 
 @router.get("/me", response_model=UserOut)
@@ -145,13 +219,16 @@ def update_me(
     return user
 
 
-@router.post("/change-password", status_code=204)
+@router.post("/change-password", response_model=TokenPair)
 def change_password(
     payload: PasswordChange,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Cambia la contraseña pidiendo la actual (2.7)."""
+    """Cambia la contraseña pidiendo la actual (2.7).
+
+    Cierra las demás sesiones y devuelve tokens nuevos para la actual.
+    """
     if not verify_password(payload.current_password, user.hashed_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "La contraseña actual no coincide")
     if verify_password(payload.new_password, user.hashed_password):
@@ -160,7 +237,10 @@ def change_password(
         )
 
     user.hashed_password = hash_password(payload.new_password)
+    _revoke_sessions(user)
     db.commit()
+    db.refresh(user)
+    return _token_pair(user)
 
 
 @router.post("/forgot-password", status_code=204)
@@ -208,6 +288,9 @@ def reset_password(
         raise invalido
 
     user.hashed_password = hash_password(payload.new_password)
+    _revoke_sessions(user)
+    # Quien usó el enlace demostró que controla el correo.
+    user.is_verified = True
     db.commit()
 
 
@@ -227,4 +310,5 @@ def delete_me(
     user.hashed_password = hash_password(secrets.token_urlsafe(32))
     user.is_active = False
     user.is_verified = False
+    _revoke_sessions(user)
     db.commit()

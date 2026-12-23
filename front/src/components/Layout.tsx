@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import Alpaca from "./Alpaca";
 import WhatsAppButton from "./WhatsAppButton";
 import { urlBotonWhatsApp } from "../lib/whatsapp";
+import { api } from "../api/client";
 import { useAuth } from "../store/auth";
 import { useCart } from "../store/cart";
 import { useConfig } from "../api/config";
@@ -48,6 +49,9 @@ export default function Layout() {
   }, [cuentaAbierta]);
 
   const salir = () => {
+    // Revoca los tokens en el servidor; la sesión local se borra aunque falle.
+    const refresh = localStorage.getItem("refresh_token");
+    if (refresh) void api.post("/auth/logout", { refresh_token: refresh }).catch(() => {});
     logout();
     navigate("/");
   };
