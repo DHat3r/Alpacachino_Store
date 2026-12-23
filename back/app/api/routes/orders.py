@@ -89,6 +89,9 @@ def checkout(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if settings.REQUIRE_VERIFIED_EMAIL and not user.is_verified:
+        raise HTTPException(403, "Verifica tu correo antes de comprar. Puedes pedir el enlace en Mi cuenta.")
+
     if not payload.items:
         raise HTTPException(422, "El carrito está vacío")
 

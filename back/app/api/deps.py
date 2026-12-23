@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from app.core.security import decode_token
+from app.core.security import decode_token, session_is_current
 from app.db.session import get_db
 from app.models.user import User, UserRole
 
@@ -31,6 +31,12 @@ def get_current_user(
         )
 
     user = db.get(User, user_id)
+    if user and not session_is_current(payload, user.token_version):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="La sesión fue cerrada. Vuelve a entrar.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -64,7 +70,7 @@ def get_current_user_optional(
         return None
 
     user = db.get(User, user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or not session_is_current(payload, user.token_version):
         return None
     return user
 

@@ -14,6 +14,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
+import VerifyEmail from "./pages/VerifyEmail";
 import Forum from "./pages/Forum";
 import PostDetail from "./pages/PostDetail";
 import MyOrders from "./pages/MyOrders";
@@ -59,6 +60,7 @@ export default function App() {
             <Route path="/register" element={<Register />} />
             <Route path="/olvide-contrasena" element={<ForgotPassword />} />
             <Route path="/restablecer" element={<ResetPassword />} />
+            <Route path="/verificar" element={<VerifyEmail />} />
             <Route path="/foro" element={<Forum />} />
             <Route path="/foro/:id" element={<PostDetail />} />
             <Route path="/terminos" element={<Legal />} />

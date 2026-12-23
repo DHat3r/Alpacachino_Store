@@ -2,7 +2,7 @@
 
 import enum
 from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Enum, func, CheckConstraint
+from sqlalchemy import Integer, String, Boolean, DateTime, Enum, func, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -24,6 +24,8 @@ class User(Base):
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.CUSTOMER, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Subirla invalida todos los tokens emitidos antes (cerrar sesión, cambio de clave).
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     # Cumplimiento Ley 19.496 / 21.719: consentimiento explícito y versión.
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     terms_version: Mapped[str | None] = mapped_column(String(20), nullable=True)

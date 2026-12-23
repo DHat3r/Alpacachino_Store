@@ -157,6 +157,95 @@
         }
       }
     },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "description": "Cierra la sesión en todos los dispositivos.\n\nRecibe el refresh token para funcionar aunque el de acceso ya haya vencido.\nResponde 204 aunque el token no sirva: no hay nada que cerrar.",
+        "operationId": "logout_api_auth_logout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-email": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify Email",
+        "description": "Confirma el correo con el token del enlace.",
+        "operationId": "verify_email_api_auth_verify_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/resend-verification": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Resend Verification",
+        "operationId": "resend_verification_api_auth_resend_verification_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/me": {
       "get": {
         "tags": [
@@ -252,13 +341,60 @@
           "auth"
         ],
         "summary": "Change Password",
-        "description": "Cambia la contraseña pidiendo la actual (2.7).",
+        "description": "Cambia la contraseña pidiendo la actual (2.7).\n\nCierra las demás sesiones y devuelve tokens nuevos para la actual.",
         "operationId": "change_password_api_auth_change_password_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenPair"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Forgot Password",
+        "description": "Envía un enlace para restablecer la contraseña.\n\nResponde 204 siempre, exista o no la cuenta: así nadie puede averiguar\nqué correos están registrados.",
+        "operationId": "forgot_password_api_auth_forgot_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPassword"
               }
             }
           },
@@ -278,12 +414,42 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reset Password",
+        "description": "Cambia la contraseña con el token recibido por correo.",
+        "operationId": "reset_password_api_auth_reset_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPassword"
+              }
+            }
+          },
+          "required": true
         },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        ]
+        }
       }
     },
     "/api/products": {
@@ -1962,6 +2128,126 @@
         }
       }
     },
+    "/api/admin/integrations": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Integrations",
+        "operationId": "list_integrations_api_admin_integrations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/integrations/{platform}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Integration",
+        "operationId": "update_integration_api_admin_integrations__platform__put",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlatformType"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Integration",
+        "operationId": "delete_integration_api_admin_integrations__platform__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlatformType"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/forum/posts": {
       "get": {
         "tags": [
@@ -3013,7 +3299,7 @@
           "webhooks"
         ],
         "summary": "Receive Whatsapp",
-        "description": "Receive WhatsApp messages - respond 200 fast, process in background.",
+        "description": "Recibe mensajes de WhatsApp. Responde 200 salvo firma inválida o cuerpo ilegible.",
         "operationId": "receive_whatsapp_api_webhooks_whatsapp_post",
         "responses": {
           "200": {
@@ -3377,6 +3663,7 @@
           },
           "quantity": {
             "type": "integer",
+            "maximum": 10.0,
             "minimum": 1.0,
             "title": "Quantity"
           }
@@ -3395,6 +3682,7 @@
               "$ref": "#/components/schemas/CheckoutItem"
             },
             "type": "array",
+            "maxItems": 20,
             "minItems": 1,
             "title": "Items"
           },
@@ -3552,6 +3840,20 @@
         ],
         "title": "CommentUpdate"
       },
+      "ForgotPassword": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "ForgotPassword"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3564,6 +3866,56 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IntegrationUpdate": {
+        "properties": {
+          "credential_1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential 1"
+          },
+          "credential_2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential 2"
+          },
+          "credential_3": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential 3"
+          },
+          "credential_4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential 4"
+          }
+        },
+        "type": "object",
+        "title": "IntegrationUpdate"
       },
       "MovementReason": {
         "type": "string",
@@ -3854,6 +4206,16 @@
           "new_password"
         ],
         "title": "PasswordChange"
+      },
+      "PlatformType": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram",
+          "mercado_libre",
+          "metha"
+        ],
+        "title": "PlatformType"
       },
       "PostCreate": {
         "properties": {
@@ -4555,6 +4917,27 @@
         ],
         "title": "ReportCreate"
       },
+      "ResetPassword": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 10,
+            "title": "Token"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "title": "ResetPassword"
+      },
       "TokenPair": {
         "properties": {
           "access_token": {
@@ -4709,6 +5092,20 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyEmail": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 10,
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "VerifyEmail"
       }
     },
     "securitySchemes": {

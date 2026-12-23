@@ -564,7 +564,7 @@ def test_cambiar_username_y_password(client: TestClient, auth_headers, customer)
         json={"current_password": "Clave1234", "new_password": "Nueva1234"},
         headers=auth_headers,
     )
-    assert ok.status_code == 204
+    assert ok.status_code == 200
 
     login = client.post(
         "/api/auth/login",
